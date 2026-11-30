@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { availabilityCells, availabilityPct, chainLiveSpeed, formatAvailability, formatJitter, chainStatus, chainTraffic, chainTrafficDay, flowDuration, flowLevel, formatGb, groupTrafficByRole, hopMatrices, FORWARD_TRAFFIC_NOTE, FORWARD_TRAFFIC_SETTLE_MINUTES, forwardSummary, groupHealth, hopTone, latencyTone, mayHaveRouteSelection, routeFork, sortChains, trendCells } from './forward-model.ts'
+import { availabilityCells, availabilityPct, chainLiveSpeed, formatAvailability, formatJitter, chainStatus, chainTraffic, chainTrafficDay, completeTrend, flowDuration, flowLevel, formatGb, groupTrafficByRole, hopMatrices, FORWARD_TRAFFIC_NOTE, FORWARD_TRAFFIC_SETTLE_MINUTES, forwardSummary, groupHealth, hasUnprobedHop, hopTone, latencyTone, mayHaveRouteSelection, routeFork, serverUnprobed, sortChains, trendCells, trustedTrendRange } from './forward-model.ts'
 
 test('选路段：按 route_hop 分叉，带策略说明与各路状态；有 routes 时不再提示可能是选路', () => {
   const chain = {
@@ -30,8 +30,47 @@ test('状态条每段按链路口径着色，无数据为 idle', () => {
     { ts: 1, e2e_ms: 20, loss: 0 }, { ts: 2, e2e_ms: 200, loss: 0 }, { ts: 3, e2e_ms: 20, loss: 25 },
     { ts: 4, e2e_ms: 20, loss: 60 }, { ts: 5, e2e_ms: 0, loss: 0 },
   ] }
-  assert.deepEqual(trendCells(c).map(cell => cell.tone), ['ok', 'warn', 'warn', 'down', 'idle'])
-  assert.match(trendCells(c)[2].label, /20 ms · 丢包 25\.0%$/)
+  // 固定一个各格都已凑齐的时刻（最新一格过了两分钟、最旧一格还在时间窗里）
+  const now = 300_000
+  assert.deepEqual(trendCells(c, now).map(cell => cell.tone), ['ok', 'warn', 'warn', 'down', 'idle'])
+  assert.match(trendCells(c, now)[2].label, /20 ms · 丢包 25\.0%$/)
+})
+
+test('趋势两端凑不齐各跳的格先不画：最新一格等两分钟，最旧一格快移出时间窗时去掉', () => {
+  // 2026-11-30 实测的三跳链：凑齐时每格 304 ms，凑不齐的那一格只有第一跳 112 ms
+  const T0 = 1796017800 // 05:50 那一格的起点
+  const buckets = (count, firstMs = 304, lastMs = 304) => Array.from({ length: count }, (_, i) => ({ ts: T0 + i * 300, e2e_ms: i === 0 ? firstMs : i === count - 1 ? lastMs : 304, loss: 0 }))
+  const at = (bucketIndex, seconds) => (T0 + bucketIndex * 300 + seconds) * 1000
+  // 整点刚过 12 秒：最新一格还没出现，最旧一格几乎完整，12 格全画
+  const settled = { name: 't', end_to_end_ms: 304, loss_pct: 0, bucket_sec: 300, groups: [], trend: buckets(12) }
+  assert.deepEqual(trustedTrendRange(settled, at(12, 12)), [0, 12])
+  assert.equal(completeTrend(settled, at(12, 12)), settled.trend, '没有要去掉的格时原样返回')
+  // 过了 39 秒：最新一格只凑到第一跳，先不画；最旧一格还剩 4 分多钟，留着
+  const fresh = { ...settled, trend: buckets(13, 304, 112) }
+  assert.deepEqual(trustedTrendRange(fresh, at(12, 39)), [0, 12])
+  assert.ok(completeTrend(fresh, at(12, 39)).every(point => point.e2e_ms === 304))
+  // 过了两分钟：最新一格凑齐，13 格全画
+  assert.deepEqual(trustedTrendRange({ ...settled, trend: buckets(13) }, at(12, 125)), [0, 13])
+  // 过了 3 分半：最旧一格只剩 90 秒在时间窗里，去掉
+  const cut = { ...settled, trend: buckets(13, 112) }
+  assert.deepEqual(trustedTrendRange(cut, at(12, 210)), [1, 13])
+  assert.ok(completeTrend(cut, at(12, 210)).every(point => point.e2e_ms === 304))
+  assert.equal(trendCells(cut, at(12, 210)).length, 12)
+  assert.equal(trendCells(cut, at(12, 210))[0].ts, T0 + 300)
+  // 建成不到一小时的链：最旧一格不在时间窗边上，留着；最新一格照样等两分钟
+  assert.deepEqual(trustedTrendRange({ bucket_sec: 300, trend: buckets(3) }, at(2, 200)), [0, 3])
+  assert.deepEqual(trustedTrendRange({ bucket_sec: 300, trend: buckets(3) }, at(2, 30)), [0, 2])
+  // 设备时钟比最新一格还早：不信它，最新一格照画
+  assert.deepEqual(trustedTrendRange({ bucket_sec: 300, trend: buckets(3) }, at(2, -40)), [0, 3])
+  // 只有一格或没有趋势：不动；bucket_sec 缺失按 5 分钟算
+  assert.deepEqual(trustedTrendRange({ bucket_sec: 300, trend: buckets(1) }, at(0, 10)), [0, 1])
+  assert.deepEqual(trustedTrendRange({ bucket_sec: 300 }, at(0, 10)), [0, 0])
+  assert.deepEqual(completeTrend({ bucket_sec: 300 }, at(0, 10)), [])
+  assert.deepEqual(trustedTrendRange({ trend: buckets(13) }, at(12, 210)), [1, 13])
+  // 两端都不可信时返回空段，不会出现 start > end
+  const gap = { bucket_sec: 300, trend: [{ ts: T0, e2e_ms: 112, loss: 0 }, { ts: T0 + 3900, e2e_ms: 112, loss: 0 }] }
+  assert.deepEqual(trustedTrendRange(gap, at(13, 30)), [1, 1])
+  assert.deepEqual(completeTrend(gap, at(13, 30)), [])
 })
 
 test('连续两个以上中转组提示可能是选路段；单个中转不提示', () => {
@@ -79,11 +118,50 @@ test('无有效延迟、某组全部不可用或丢包过半为异常', () => {
   assert.equal(chainStatus(chain('d', { e2e: 0 })).status, 'ok')
 })
 
+test('没接入探针的中转机算未探测，不拿它报「无可用服务器」；探针列表里有的机器照旧算不可达', () => {
+  // 2026-11-30 用户反馈：入口 27 ms、丢包 0、可用率 100%，中转两台没装 agent，主控下发 healthy=false、延迟 0、没有 ups
+  const relay = (name, extra = {}) => ({ name, healthy: false, to_next_ms: 0, loss_pct: 0, ...extra })
+  const base = chain('a', { e2e: 27, entry: [true], mid: [false, false] })
+  const feedback = { ...base, groups: base.groups.map(group => group.role === 'mid' ? { ...group, to_next_ms: 0, servers: [relay('r0'), relay('r1')] } : group) }
+  const probed = new Set(['e0', 'x'])
+  // 不传探针列表：和从前一样按 healthy 判断
+  assert.deepEqual(chainStatus(feedback).reasons, ['中转组无可用服务器'])
+  assert.equal(hopTone(feedback.groups[1]), 'down')
+  assert.equal(hasUnprobedHop(feedback), false)
+  // 传了：整组未探测，不报异常，连线为无数据
+  assert.deepEqual(groupHealth(feedback.groups[1], probed), { healthy: 0, total: 2, walled: 0, abnormal: 0, unprobed: 2 })
+  assert.deepEqual(chainStatus(feedback, probed), { status: 'ok', reasons: [] })
+  assert.equal(hopTone(feedback.groups[1], probed), 'idle')
+  assert.equal(hasUnprobedHop(feedback, probed), true)
+  assert.deepEqual(forwardSummary([feedback], probed), { total: 1, ok: 1, warn: 0, down: 0 })
+  assert.equal(sortChains([feedback], probed)[0].status, 'ok')
+  // 探针列表里有这台（agent 掉线、这条链还没数据）：照旧不可达
+  assert.deepEqual(chainStatus(feedback, new Set(['e0', 'r0', 'r1'])).reasons, ['中转组无可用服务器'])
+  // 一台在列表里一台不在：只算在列表里的那台
+  assert.deepEqual(groupHealth(feedback.groups[1], new Set(['r0'])), { healthy: 0, total: 2, walled: 0, abnormal: 1, unprobed: 1 })
+  assert.deepEqual(chainStatus(feedback, new Set(['r0'])).reasons, ['中转组无可用服务器'])
+  assert.equal(hopTone(feedback.groups[1], new Set(['r0'])), 'down')
+  // 有探测结果的不算未探测：有延迟、有丢包、逐对结果里有通或不通
+  assert.equal(serverUnprobed(relay('r0'), probed), true)
+  assert.equal(serverUnprobed(relay('r0', { ups: [{ name: 'x', ms: null, healthy: null }] }), probed), true)
+  assert.equal(serverUnprobed(relay('r0', { loss_pct: 100 }), probed), false)
+  assert.equal(serverUnprobed(relay('r0', { to_next_ms: 30 }), probed), false)
+  assert.equal(serverUnprobed(relay('r0', { ups: [{ name: 'x', ms: null, healthy: false }] }), probed), false)
+  assert.equal(serverUnprobed(relay('r0', { walled: true }), probed), false)
+  assert.equal(serverUnprobed({ ...relay('r0'), healthy: true }, probed), false)
+  // 同组一台正常一台未探测：不算探测异常
+  const half = { ...feedback, groups: feedback.groups.map(group => group.role === 'mid' ? { ...group, servers: [server('m0', true), relay('r1')] } : group) }
+  assert.deepEqual(chainStatus(half, probed), { status: 'ok', reasons: [] })
+  assert.equal(hasUnprobedHop(half, probed), false)
+  // 整条链都没数据时仍然是异常
+  assert.deepEqual(chainStatus({ ...feedback, end_to_end_ms: 0, trend: [] }, probed).reasons, ['暂无有效延迟数据'])
+})
+
 test('被墙的入口不算可用：部分被墙为偏慢并单独写明，全部被墙为异常；被墙与探测异常分开计数', () => {
   const walled = (base, list) => ({ ...base, groups: base.groups.map(group => group.role !== 'entry' ? group : { ...group, servers: group.servers.map((s, i) => list.includes(i) ? { ...s, walled: true } : s) }) })
   // 被墙的入口到下一跳仍然探测正常（healthy: true），照样不算可用
   const partial = walled(chain('a', { entry: [true, true, true] }), [1])
-  assert.deepEqual(groupHealth(partial.groups[0]), { healthy: 2, total: 3, walled: 1, abnormal: 0 })
+  assert.deepEqual(groupHealth(partial.groups[0]), { healthy: 2, total: 3, walled: 1, abnormal: 0, unprobed: 0 })
   assert.deepEqual(chainStatus(partial), { status: 'warn', reasons: ['入口组 1/3 台被墙'] })
   const mixed = walled(chain('b', { entry: [true, false, false] }), [2])
   assert.deepEqual(chainStatus(mixed).reasons, ['入口组 1/3 台被墙', '入口组 1/3 台探测异常'])
@@ -91,7 +169,7 @@ test('被墙的入口不算可用：部分被墙为偏慢并单独写明，全�
   assert.deepEqual(chainStatus(all), { status: 'down', reasons: ['入口组全部被墙'] })
   assert.equal(hopTone(all.groups[0]), 'down')
   // 没有 walled 字段（旧主控）或为 false 时与从前一致
-  assert.deepEqual(groupHealth(chain('d', { entry: [true, false] }).groups[0]), { healthy: 1, total: 2, walled: 0, abnormal: 1 })
+  assert.deepEqual(groupHealth(chain('d', { entry: [true, false] }).groups[0]), { healthy: 1, total: 2, walled: 0, abnormal: 1, unprobed: 0 })
 })
 
 test('异常置顶、偏慢其次，同状态保持原顺序；汇总计数', () => {
