@@ -56,7 +56,7 @@ jobs:
 
   deploy:
     needs: sync
-    if: needs.sync.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.sync.outputs.changed == 'true'
     # A push using GITHUB_TOKEN does not start another Actions workflow.
     # Call deployment explicitly after a successful merge instead.
     uses: ./.github/workflows/deploy-eufo.yml
