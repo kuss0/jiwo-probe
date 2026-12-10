@@ -38,6 +38,7 @@ jobs:
           cd repo
           git remote add upstream "https://github.com/chnnic/jiwo-probe.git"
           git fetch --no-tags upstream main
+          git config merge.ours.driver true
 
           if git merge-base --is-ancestor "upstream/main" HEAD; then
             echo "Already up to date."
