@@ -17,7 +17,7 @@ export interface PingGroupConfig {
  * 安装默认配置：部署脚本会自动创建缺失的 CF 同名变量，安装即启用三组。
  * 需要修改脚本默认值时，只改下面三项；中文、英文逗号或换行均可分隔目标。
  * CF 后台的同名运行时变量仍可覆盖默认值，普通部署不会重置后台自定义设置。
- * Premium / Ran 不使用这套卡片配置。
+ * Ran 不使用这套卡片配置。
  */
 export const PING_GROUP_SCRIPT_VARS: {
   PROBE_PING_GROUP_COUNT: 1 | 2 | 3
@@ -199,6 +199,35 @@ export interface ResolvedPingGroup {
   requested: string
   target?: PingTargetOption
   fallback: boolean
+}
+
+/** 这台服务器有没有 IPv6 目标（有才出现 v4 / v6 切换） */
+export function hasIpv6Targets(options: PingTargetOption[]): boolean {
+  return options.some(item => item.key === PING_IPV6_AVERAGE.key && item.series)
+}
+
+/**
+ * 卡片切到 v6 时一组显示什么：
+ * - 线路换成同一探测点的 IPv6 目标（key 的 -v4 换成 -v6，或 key 加 -v6，或名称加「IPv6」）；这台服务器没探那一条时，
+ *   留名称、数值显示「—」（target 为空）；
+ * - 平均延迟、内地延迟换成「IPv6 延迟」（IPv6 目标的平均）；
+ * - 海外目标和海外延迟没有 IPv6 对应项，保持原样；本来就是 IPv6 的也保持原样。
+ */
+export function ipv6Counterpart(target: PingTargetOption, options: PingTargetOption[]): { target?: PingTargetOption; label: string } {
+  const keep = { target, label: target.label }
+  if (target.key === PING_IPV6_AVERAGE.key || target.scope === 'intl') return keep
+  if (isPingAverage(target.key)) {
+    const average = options.find(item => item.key === PING_IPV6_AVERAGE.key && item.series)
+    return { target: average, label: PING_IPV6_AVERAGE.label }
+  }
+  if (isIpv6Ping(target)) return keep
+  const swapped = target.key.replace(/([-_:])v4$/i, '$1v6')
+  const keys = swapped === target.key ? [`${target.key}-v6`] : [swapped, `${target.key}-v6`]
+  const label = `${target.label.trim()} IPv6`
+  const byKey = options.find(item => item.series && keys.includes(item.key))
+  if (byKey) return { target: byKey, label: byKey.label }
+  const byLabel = options.filter(item => item.series && !isPingAverage(item.key) && item.label.trim().toLowerCase() === label.toLowerCase())
+  return byLabel.length === 1 ? { target: byLabel[0], label: byLabel[0].label } : { label }
 }
 
 export function resolvePingGroups(options: PingTargetOption[], config: PingGroupConfig, overrides: Array<string | null> = []): ResolvedPingGroup[] {
