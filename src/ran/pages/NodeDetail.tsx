@@ -134,6 +134,14 @@ export function NodeDetailPage({
   const [tab, setTab] = useState<'overview' | 'latency'>('overview')
 
   const node = useMemo(() => nodes.find((n) => n.uuid === uuid), [nodes, uuid])
+  // IPv6 return route of the same carrier (controller v0.6.6+, only when tested)
+  const routeV6 = (carrier: string) => {
+    const type = node?.return_routes_v6?.find((route) => route.carrier === carrier)?.route_type
+    return type && type.toLowerCase() !== 'unknown' ? type : undefined
+  }
+  // Same line on IPv4 and IPv6: written once with a "4·6" mark instead of a separate IPv6 entry
+  const routeKey = (type?: string) => (type || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const sameRoute = (carrier: string, type?: string) => !!routeV6(carrier) && routeKey(routeV6(carrier)) === routeKey(type)
   const record = node ? records[node.uuid] : undefined
   const labels = node ? parseLabels(node.tags) : { raw: [] }
 
@@ -871,13 +879,30 @@ export function NodeDetailPage({
                               title={route.route_type}
                             >
                               {route.route_type}
+                              {sameRoute(route.carrier, route.route_type) && (
+                                <span
+                                  className="mono"
+                                  title="IPv4 / IPv6"
+                                  style={{
+                                    marginLeft: 6,
+                                    padding: '0 4px',
+                                    border: '1px solid var(--edge-engrave)',
+                                    borderRadius: 3,
+                                    color: 'var(--fg-3)',
+                                    fontSize: contentFs(9),
+                                    fontWeight: 500,
+                                  }}
+                                >
+                                  4·6
+                                </span>
+                              )}
                             </div>
-                            {(route.region || route.tested_at) && (
+                            {(route.region || route.tested_at || routeV6(route.carrier)) && (
                               <div
                                 className="mono"
                                 style={{ marginTop: 2, color: 'var(--fg-3)', fontSize: contentFs(9) }}
                               >
-                                {[route.region, formatRouteTime(route.tested_at)].filter(Boolean).join(' · ')}
+                                {[!sameRoute(route.carrier, route.route_type) && routeV6(route.carrier) && `v6 ${routeV6(route.carrier)}`, route.region, formatRouteTime(route.tested_at)].filter(Boolean).join(' · ')}
                               </div>
                             )}
                           </div>

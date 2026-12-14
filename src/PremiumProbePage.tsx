@@ -5,10 +5,10 @@ import { ConnectionCounts, UnlockButton, UnlockDetails } from './ServerCapabilit
 import { ConnectionHistory } from './ConnectionHistory'
 import { CardPingGroups } from './CardPingGroups'
 import { computeRemainingValue, formatMoney } from './value'
-import { expired, expiring, remainingDays, usagePair } from './server-format'
+import { expired, expiring, matchesServerSearch, remainingDays, usagePair } from './server-format'
 import { SystemTrendChart } from './deferred'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, CheckCircle2, ChevronRight, Clock, Coins, CreditCard, Crown, Globe2, Gauge, Layers, Moon, Radio, Server, ShieldCheck, Sparkles, SunMoon, Tag, Target, X, XCircle } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, CheckCircle2, ChevronRight, Clock, Coins, CreditCard, Crown, Globe2, Gauge, Layers, Moon, Radio, Search, Server, ShieldCheck, Sparkles, SunMoon, Tag, Target, X, XCircle } from 'lucide-react'
 import type { ForwardChainData, ForwardChainTraffic, ForwardTrafficServer, ForwardChainBucket, ProbePingSeries, ProbeServer, ProbePayload } from './types'
 import { Twemoji } from './Twemoji'
 import { PasskeyLogin } from './PasskeyLogin'
@@ -21,6 +21,9 @@ import { BlackGoldGlobe, type PremiumProbeRegion } from './BlackGoldGlobe'
 import { useProbeRange } from './use-probe-range'
 import { probeBucketLabel } from './probe-ranges'
 import { CYCLE_LABELS, CYCLE_MONTHS, expiryTimestamp, isPermanent } from './renewal'
+import { returnRouteLines } from './return-routes'
+import { RouteV6Mark } from './components/ServerVisuals'
+import './return-routes.css'
 import './premium-probe.css'
 import { historyPingSeries, isIpv6Ping, primaryPing } from './ping-groups'
 import { serverHealth, averageLatency, percentage, resourcePercentage } from './server-health'
@@ -229,11 +232,6 @@ function buildRegions(servers: ProbeServer[]): PremiumProbeRegion[] {
   })
 }
 
-function displayReturnRoute(route: string): string {
-  return route.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'CMIN'
-    ? 'CMI'
-    : route
-}
 
 function summarizeSevenDayTraffic(servers: ProbeServer[]) {
   const trafficDates = servers
@@ -2362,6 +2360,43 @@ function PremiumNetworkView({
   )
 }
 
+/** 详情抽屉的三网回程：IPv4 一行；有 IPv6 结果时再加一行，两行都有才标行名。精品线路金色。 */
+function PremiumDrawerRoutes({ server }: { server: ProbeServer }) {
+  const { lines, hasV6 } = returnRouteLines(server)
+  const v4 = lines.filter((line) => line.route)
+  if (!v4.length && !hasV6) {
+    return (
+      <div className='premium-probe-drawer-routes'>
+        <p>暂无回程数据</p>
+      </div>
+    )
+  }
+  // 每家一个标签：IPv4、IPv6 同线只写一遍、标「4·6」；不同线在后面接「v6 线路」；只有 IPv6 结果的只写「v6 线路」
+  return (
+    <div className='premium-probe-drawer-routes'>
+      {lines.flatMap((line) =>
+        line.route || line.v6
+          ? [
+              <span key={line.carrier} title={line.title} data-premium={(line.route && line.premium) || undefined}>
+                {line.route && <b>{line.routeType}</b>}
+                {line.v6 &&
+                  (line.same ? (
+                    <i title='IPv4、IPv6 同一线路'>4·6</i>
+                  ) : (
+                    <em data-premium={line.v6.premium || undefined}>
+                      <i>v6</i>
+                      {line.v6.routeType}
+                    </em>
+                  ))}
+                <small>{line.label}</small>
+              </span>,
+            ]
+          : [],
+      )}
+    </div>
+  )
+}
+
 function PremiumServerCard({
   server,
   index,
@@ -2417,7 +2452,9 @@ function PremiumServerCard({
       ? `${server.cpu_cores} 核 ${server.cpu_threads} 线程`
       : `${server.cpu_cores} 核`
     : undefined
-  const routes = server.return_routes || []
+  // 三家各一格（固定顺序）；有 IPv6 回程的服务器同线标「4·6」、不同线加一行副标
+  const routes = returnRouteLines(server)
+  const hasRoutes = routes.hasV6 || !!server.return_routes?.length
 
   return (
     <article
@@ -2549,17 +2586,29 @@ function PremiumServerCard({
         serverIndex={index}
         serverName={server.name}
       />
-      {routes.length > 0 && (
+      {hasRoutes && (
         <div className='premium-probe-card-routes' aria-label='三网回程'>
-          {routes.map((item, routeIndex) => (
+          {routes.lines.map((line) => (
             <span
-              key={`${item.carrier}-${routeIndex}`}
-              title={item.region ? `${item.region} 回程` : undefined}
+              key={line.carrier}
+              title={line.title}
+              data-premium={line.premium || undefined}
+              className={routes.hasV6 ? 'route-dual' : undefined}
             >
-              <small>
-                {{ telecom: '电信', unicom: '联通', mobile: '移动' }[item.carrier] ?? item.carrier}
-              </small>
-              <b>{displayReturnRoute(item.route_type)}</b>
+              {routes.hasV6 ? (
+                <>
+                  <span className='route-main'>
+                    <small>{line.label}</small>
+                    <b>{line.routeType}</b>
+                  </span>
+                  <RouteV6Mark line={line} />
+                </>
+              ) : (
+                <>
+                  <small>{line.label}</small>
+                  <b>{line.routeType}</b>
+                </>
+              )}
             </span>
           ))}
         </div>
@@ -2829,24 +2878,7 @@ function ServerDetailDrawer({
         </section>
         <section className='premium-probe-drawer-section'>
           <h3>三网回程</h3>
-          <div className='premium-probe-drawer-routes'>
-            {(server.return_routes || []).length === 0 ? (
-              <p>暂无回程数据</p>
-            ) : (
-              (server.return_routes || []).map((item, routeIndex) => (
-                <span key={`${item.carrier}-${routeIndex}`}>
-                  <b>{displayReturnRoute(item.route_type)}</b>
-                  <small>
-                    {
-                      { telecom: '电信', unicom: '联通', mobile: '移动' }[
-                        item.carrier
-                      ]
-                    }
-                  </small>
-                </span>
-              ))
-            )}
-          </div>
+          <PremiumDrawerRoutes server={server} />
         </section>
         <section className='premium-probe-drawer-section'>
           <UnlockDetails key={index} unlocks={server.unlocks} />
@@ -2926,6 +2958,7 @@ export function PremiumProbePage({
   )
   const [status, setStatus] = useState<StatusFilter>('all')
   const [region, setRegion] = useState('all')
+  const [search, setSearch] = useState('')
   const [selectedServer, setSelectedServer] = useState<number>()
   const [view, setView] = useState<PremiumProbeView>(() => {
     if (typeof window === 'undefined') return 'card'
@@ -3077,15 +3110,20 @@ export function PremiumProbePage({
     trafficQuota: data?.show_traffic_quota !== false,
     renewalTimeline: data?.show_renewal_timeline !== false,
   }
-  const visibleServers = servers.filter((server) => {
-    const statusMatches =
-      status === 'all' ||
-      (status === 'online' && server.online) ||
-      (status === 'offline' && !server.online)
-    return (
-      statusMatches && (region === 'all' || serverRegionKey(server) === region)
-    )
-  })
+  // 带上在完整列表里的序号：详情抽屉、延迟组的记忆和趋势都按它找服务器，筛选后不能用筛选结果里的位置
+  const visibleServers = servers
+    .map((server, index) => ({ server, index }))
+    .filter(({ server }) => {
+      const statusMatches =
+        status === 'all' ||
+        (status === 'online' && server.online) ||
+        (status === 'offline' && !server.online)
+      return (
+        statusMatches &&
+        (region === 'all' || serverRegionKey(server) === region) &&
+        matchesServerSearch(server, search)
+      )
+    })
 
   const changeView = (next: PremiumProbeView) => {
     setView(next)
@@ -3345,6 +3383,16 @@ export function PremiumProbePage({
                 <span>实时资源与网络状态</span>
               </div>
               <div className='premium-probe-filters'>
+                <label className='premium-probe-search'>
+                  <Search />
+                  <input
+                    type='search'
+                    aria-label='搜索服务器'
+                    placeholder='搜索名称、地区、服务商…'
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                </label>
                 {[
                   ['all', `全部 ${servers.length}`],
                   ['online', `在线 ${online}`],
@@ -3381,7 +3429,7 @@ export function PremiumProbePage({
                 </div>
               ) : (
                 <div className='premium-probe-card-grid'>
-                  {visibleServers.map((server, index) => (
+                  {visibleServers.map(({ server, index }) => (
                     <LazyCard
                       key={`${server.name || 'server'}-${index}`}
                       className='premium-probe-server-card'

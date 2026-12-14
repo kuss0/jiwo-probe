@@ -5,6 +5,8 @@ import type { ProbeReturnRoute, ProbeServer } from '../types'
 import { meterTone } from '../probe-overview'
 import { routeBadgeSources, watchRouteBadge } from '../route-badge-motion'
 import routeBadgeSheet from '../assets/return-route/sprite.json'
+import { displayReturnRoute, goldRoutes, returnRouteLines, routeCarrierLabels, type ReturnRouteLine } from '../return-routes'
+import '../return-routes.css'
 
 /** 经典卡片的占用条：超过 70% 变黄、超过 90% 变红；sub / subRight 是条下的小字（核心数、已用 / 总量等） */
 export function Meter({ icon, label, value, percent, sub, subRight, title }: { icon: React.ReactNode; label: string; value: string; percent: number; sub?: ReactNode; subRight?: ReactNode; title?: string }) {
@@ -73,17 +75,7 @@ export function SystemIcon({ server }: { server: ProbeServer }) {
 }
 
 
-export const routeCarrierLabels = {
-  telecom: '电信',
-  unicom: '联通',
-  mobile: '移动',
-} as const
-
-export const goldRoutes = new Set(['CN2GIA', 'CTGGIA', '9929', 'CMIN2', '163PP'])
-
-export function displayReturnRoute(route: string): string {
-  return route.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'CMIN' ? 'CMI' : route
-}
+export { displayReturnRoute, goldRoutes, routeCarrierLabels }
 
 
 // 回程勋章动画是一张帧图，外层只露出一格（见 route-badge-motion.ts）。勋章 20px，窄屏 16px（styles.css）
@@ -109,23 +101,31 @@ function ReturnRouteIcon({ premium }: { premium: boolean }) {
 }
 
 
-export function ReturnRouteBadges({ routes, telecomPaidPeer, variant }: { routes: ProbeReturnRoute[]; telecomPaidPeer?: boolean; variant?: 'lumina' | 'anime' | 'glass' | 'emerald' }) {
-  const byCarrier = new Map(routes.map((route) => [route.carrier, route]))
-  const items = (['telecom', 'unicom', 'mobile'] as const).map((carrier) => {
-    const route = byCarrier.get(carrier)
-    const detectedRouteType = displayReturnRoute(route?.route_type || 'Unknown')
-    const routeType = carrier === 'telecom' && telecomPaidPeer && detectedRouteType === '163' ? '163 PP' : detectedRouteType
-    return { carrier, route, routeType, premium: goldRoutes.has(routeType.toUpperCase().replace(/[^A-Z0-9]/g, '')) }
-  })
+/**
+ * 有 IPv6 回程的服务器，每家格子里 IPv6 的写法：和 IPv4 同线只在角上标「4·6」；
+ * 不同线在下面加一行「v6 · 线路」（精品线路金色）。这一家没有 IPv6 结果时什么都不加。
+ */
+export function RouteV6Mark({ line }: { line: ReturnRouteLine }) {
+  if (!line.v6) return null
+  return line.same
+    ? <i className="route-both" title="IPv4、IPv6 同一线路">4·6</i>
+    : <em className={`route-sub${line.v6.premium ? ' gold' : ''}`}><i>v6</i><b>{line.v6.routeType}</b></em>
+}
+
+export function ReturnRouteBadges({ routes, routesV6, telecomPaidPeer, variant }: { routes: ProbeReturnRoute[]; routesV6?: ProbeReturnRoute[]; telecomPaidPeer?: boolean; variant?: 'lumina' | 'anime' | 'glass' | 'emerald' }) {
+  const { lines, hasV6 } = returnRouteLines({ return_routes: routes, return_routes_v6: routesV6, telecom_paid_peer: telecomPaidPeer })
+  // 有 IPv6 结果的服务器三格都加 route-dual（等高、可放角标和副标）；没有的服务器结构和高度都不变
+  const body = (line: ReturnRouteLine) => hasV6
+    ? <><span className="route-main"><small>{line.label}</small><strong>{line.routeType}</strong></span><RouteV6Mark line={line} /></>
+    : <><small>{line.label}</small><strong>{line.routeType}</strong></>
   if (variant === 'lumina' || variant === 'anime' || variant === 'glass' || variant === 'emerald') {
     // 主题化勋章：用主题原生 chip 代替通用 Lottie 动画，避免详情页与卡片视觉割裂。
     const flat = variant === 'lumina' ? 'lumina-route' : variant === 'anime' ? 'anime-route' : variant === 'glass' ? 'glass-route' : 'emerald-detail-route'
     return (
       <div className={`${flat}-badges`}>
-        {items.map(({ carrier, route, routeType, premium }) => (
-          <span className={`${flat}-chip${premium ? ' gold' : ''}`} key={carrier} title={route?.region ? `${route.region} · ${routeType}` : routeType}>
-            <small>{routeCarrierLabels[carrier]}</small>
-            <strong>{routeType}</strong>
+        {lines.map(line => (
+          <span className={`${flat}-chip${line.premium ? ' gold' : ''}${hasV6 ? ' route-dual' : ''}`} key={line.carrier} title={line.title}>
+            {body(line)}
           </span>
         ))}
       </div>
@@ -133,12 +133,11 @@ export function ReturnRouteBadges({ routes, telecomPaidPeer, variant }: { routes
   }
   return (
     <div className="return-route-badges">
-      {items.map(({ carrier, route, routeType, premium }) => (
-        <div className="route-badge" key={carrier} title={route?.region ? `${route.region} · ${routeType}` : routeType}>
-          <div className={premium ? 'route-badge-animation gold' : 'route-badge-animation silver'}><ReturnRouteIcon premium={premium} /></div>
-          <div className={premium ? 'route-badge-text gold' : 'route-badge-text silver'}>
-            <small>{routeCarrierLabels[carrier]}</small>
-            <strong>{routeType}</strong>
+      {lines.map(line => (
+        <div className="route-badge" key={line.carrier} title={line.title}>
+          <div className={line.premium ? 'route-badge-animation gold' : 'route-badge-animation silver'}><ReturnRouteIcon premium={line.premium} /></div>
+          <div className={`route-badge-text ${line.premium ? 'gold' : 'silver'}${hasV6 ? ' route-dual' : ''}`}>
+            {body(line)}
           </div>
         </div>
       ))}

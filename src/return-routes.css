@@ -1,0 +1,28 @@
+/* IPv6 回程（主控 v0.6.6 起）。有 IPv6 结果的服务器，三家的格子都带 .route-dual：
+   - 和 IPv4 同线：线路只写一遍，右上角标「4·6」（.route-both）
+   - 不同线：下面加一行「v6 · 线路」（.route-sub），精品线路金色
+   三格等高。没有 IPv6 结果的服务器不带这些类，样子不变。 */
+:root .route-dual.route-dual { position: relative; display: flex; flex-direction: column; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 1px; min-height: 38px; }
+.route-main { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; max-width: 100%; }
+.route-sub { --route-v6-gold: #946a0c; display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; font-size: 10px; font-style: normal; font-weight: 500; line-height: 13px; white-space: nowrap; }
+.route-sub i { font-style: normal; opacity: .65; }
+.route-sub i::after { content: '·'; margin-left: 3px; }
+.route-sub b { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; opacity: .8; }
+.route-sub.gold b { color: var(--route-v6-gold); opacity: 1; }
+.route-both { position: absolute; top: 2px; right: 3px; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, currentColor 13%, transparent); font-size: 9px; font-style: normal; font-weight: 600; line-height: 11px; letter-spacing: 0; opacity: .75; }
+:root:is(.dark, .gold) .route-sub,
+:root.theme-emerald .route-sub,
+:root.theme-premium:not(.platinum) .route-sub,
+body.gm-body:not(.gm-light-body) .route-sub { --route-v6-gold: #e5b94e; }
+/* 经典勋章的精品线路格子是金色底：副标跟着格子的深色字，不再用金色 */
+.route-badge-text.gold .route-sub.gold b { color: inherit; font-weight: 700; }
+.route-badge-text.route-dual strong { margin-left: 0; }
+
+/* 行内写法（紧凑列表、标签）：同线接一个「4·6」小标，不同线接「v6 线路」 */
+.route-v6-inline { margin-left: 4px; font-size: .9em; font-style: normal; font-weight: 500; opacity: .75; }
+.route-v6-inline.gold { color: var(--route-v6-gold, #946a0c); opacity: 1; }
+.route-both-inline { margin-left: 4px; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, currentColor 13%, transparent); font-size: .82em; font-style: normal; font-weight: 600; opacity: .75; }
+/* 紧凑列表里精品线路整格是金色，接在后面的 IPv6 线路按自己是不是精品线路上色 */
+.mini-route .route-v6-inline { color: var(--muted); }
+.mini-route .route-v6-inline.gold { color: var(--route-v6-gold, #946a0c); }
+:root:is(.dark, .gold) .mini-route .route-v6-inline.gold { color: #e5b94e; }
