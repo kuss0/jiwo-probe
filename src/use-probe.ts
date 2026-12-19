@@ -4,7 +4,7 @@ import { setBackgroundSource } from './background-toggle'
 import type { ProbeAppearance, ProbeBackgroundAppearance, ProbePayload, ProbeServer, ThemeName } from './types'
 import { applyTriIsp, DEFAULT_PING_GROUP_CONFIG, parsePingGroupConfig, type PingGroupConfig } from './ping-groups'
 import { DEFAULT_NETWORK_SPEED_UNIT, parseNetworkSpeedUnit, type NetworkSpeedUnit } from './network-speed'
-import { canonicalThemeOverride, parseThemeName } from './theme-name'
+import { canonicalThemeOverride, cosmosMode, parseThemeName } from './theme-name'
 import { isLuminaPlusModeSetting, LUMINAPLUS_COLOR_KEY, LUMINAPLUS_MODE_KEY, LUMINAPLUS_PALETTE_KEY, resolveLuminaPlusAppearance, type LuminaPlusModeSetting, type LuminaPlusPalette } from './luminaplus/luminaplus-color'
 import { DEFAULT_SHOW_CONNECTION_CHART, parseShowConnectionChart } from './connection-chart'
 import { applyProbeDelta, isProbeDeltaFrame } from './probe-delta'
@@ -19,6 +19,8 @@ const THEME_OVERRIDE = 'mmwx-probe-theme-override'
 export const NEZHA_MODE_KEY = 'jiwo-nezha-mode'
 /** Pane 主题访客的明暗选择：light / dark；不存在表示跟随系统 */
 export const PANE_MODE_KEY = 'jiwo-pane-mode'
+/** 深空星海主题访客的明暗选择：light / dark / auto（跟随系统）；不存在表示跟随主控，主控没写后缀时用深色 */
+export const COSMOS_MODE_KEY = 'jiwo-cosmos-mode'
 let runtimeBackground: ProbeBackgroundAppearance | undefined
 let runtimePingGroups = DEFAULT_PING_GROUP_CONFIG
 let runtimeNetworkSpeedUnit = DEFAULT_NETWORK_SPEED_UNIT
@@ -44,8 +46,8 @@ function applyCustomBackground(appearance: ProbeAppearance, theme: string): void
   const url = background?.url ? safeBackgroundUrl(background.url) : null
   const family = /^ran(-|$)/i.test(theme) ? 'ran' : theme.toLowerCase()
   const allowedThemes = background?.themes?.map((item) => canonicalThemeOverride(item.toLowerCase())) || []
-  // 喵星工坊整页是画布，不套自定义背景
-  const applies = !!url && theme !== 'pixel-room' && (
+  // 喵星工坊整页是画布、深空星海整页是星空，不套自定义背景
+  const applies = !!url && theme !== 'pixel-room' && theme !== 'cosmos' && (
     !allowedThemes.length ||
     allowedThemes.includes('all') ||
     allowedThemes.includes(theme.toLowerCase()) ||
@@ -248,6 +250,11 @@ export function applyAppearance(input?: ProbeAppearance) {
   } else if (theme === 'pixel-room') {
     // 喵星工坊只有一套深色的像素机房，不看访客和主控的明暗设置；挂 dark 让公共弹层（主题面板等）也用深色
     dark = true
+  } else if (theme === 'cosmos') {
+    // 深空星海：访客选的明暗（jiwo-cosmos-mode）优先；主控写 cosmos-light / cosmos-dark 固定明暗；
+    // 都没有时（主控只写 cosmos）是自动，跟随系统。dark 类同时决定公共弹层（主题面板等）的明暗
+    const mode = cosmosMode(getCosmosMode(), parsed.light)
+    dark = mode === 'auto' ? typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches : mode === 'dark'
   } else if (theme === 'pane') {
     // Pane 主题：访客手动选的明暗（jiwo-pane-mode）优先；主控写 pane-light / pane-dark 固定明暗；都没有时跟随系统
     const saved = (() => { try { return localStorage.getItem(PANE_MODE_KEY) } catch { return null } })()
@@ -379,6 +386,28 @@ export function getPaneMode(): 'light' | 'dark' | null {
   try {
     const saved = localStorage.getItem(PANE_MODE_KEY)
     return saved === 'light' || saved === 'dark' ? saved : null
+  } catch {
+    return null
+  }
+}
+
+export type CosmosMode = 'light' | 'dark' | 'auto'
+
+/** 深空星海主题：访客选浅色 / 深色 / 跟随系统 */
+export function setCosmosMode(mode: CosmosMode) {
+  try { localStorage.setItem(COSMOS_MODE_KEY, mode) } catch { /* 隐私模式下只在本页生效 */ }
+  applyAppearance()
+}
+
+/** 深空星海当前生效的明暗设置（访客的选择，或主控主题名的后缀，都没有就是自动），「外观」面板按它高亮 */
+export function effectiveCosmosMode(): CosmosMode {
+  return cosmosMode(getCosmosMode(), parseThemeName(getThemeOverride() || lastAppliedAppearance?.theme || 'cosmos').light)
+}
+
+export function getCosmosMode(): CosmosMode | null {
+  try {
+    const saved = localStorage.getItem(COSMOS_MODE_KEY)
+    return saved === 'light' || saved === 'dark' || saved === 'auto' ? saved : null
   } catch {
     return null
   }
