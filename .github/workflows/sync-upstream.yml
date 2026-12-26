@@ -44,13 +44,29 @@ jobs:
             echo "Already up to date."
             changed=false
           else
-            git merge --no-edit "upstream/main" || {
+            base_sha=$(git rev-parse HEAD)
+            git merge --squash "upstream/main" || {
               echo "::error::与本地改动冲突, 请手动处理以下文件:"
               git diff --name-only --diff-filter=U
               exit 1
             }
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-            changed=true
+
+            # Keep this fork's deployment workflow and site-specific setup even
+            # when upstream removes or changes them. The reusable deploy job
+            # needs these files from the merged ref to build and verify the site.
+            git restore --source="$base_sha" --staged --worktree -- \
+              .github/workflows/sync-upstream.yml \
+              .github/workflows/deploy-eufo.yml \
+              scripts/configure-eufo.mjs \
+              SITE.md
+            if ! git diff --cached --quiet; then
+              git commit -m "Sync upstream updates while preserving site deployment"
+              git push origin "HEAD:$GITHUB_REF_NAME"
+              changed=true
+            else
+              echo "No deployable upstream changes."
+              changed=false
+            fi
           fi
           printf 'changed=%s\nsha=%s\n' "$changed" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
